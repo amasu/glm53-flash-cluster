@@ -112,7 +112,7 @@ unset (the entrypoint or engine default applies; see `exec-vllm.sh`).
 | knob | lab | lab-vision | v9-512k | v9-262k-fp8 | v8-262k | nvfp4-dflash2 | nvfp4-dflash2-029 |
 |---|---|---|---|---|---|---|---|
 | image | `glm53:lab` | `glm53:lab` | `glm53:v9` | `glm53:v9` | `glm53:v9` | `pilcothink/vllm_spark_glm53:0.28` | `pilcothink/vllm_spark_glm53:0.29` |
-| gpu-mem-util | `0.90` | `0.90` | `0.90` | `0.85` | `0.85` | `0.88` | `0.88` |
+| gpu-mem-util | `0.90` | `0.90` | `0.90` | `0.85` | `0.85` | `0.85` | `0.88` |
 | kv-cache-dtype | `fp8_ds_mla` | `fp8_ds_mla` | `fp8` | `fp8` | — (bf16) | `fp8` | `fp8` |
 | kv-cache-memory-bytes | `10737418240` | `9448928000` | `9663676416` | — | — | `9663676416` | `9663676416` |
 | max-model-len | `524288` | `524288` | `524288` | `262144` | `262144` | `900096` | `900096` |
