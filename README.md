@@ -42,6 +42,7 @@ same-harness A/B: 92.5/100 — benchmarks.md §9.
 | `v9-262k-fp8` | `glm53:v9` | LibertAIDAI | 262K, `fp8` KV unpinned, MTP k=4, mm ON — historical A/B point |
 | `v8-262k` | `glm53:v9` | LibertAIDAI | 262K, bf16 KV, MTP k=4, mm ON — day-0 bring-up, 89/100 |
 | **`nvfp4-dflash2`** | `pilcothink/vllm_spark_glm53:0.28` | NVIDIA NVFP4 (`WEIGHTS_DIR_NVFP4`) + DFlash2 draft | **900K**, `fp8` KV 9 GiB pin, DFlash2 k=5 (no MTP in the checkpoint), `1024/4`, b12x backends, graphs ≤16 + async, `ESTIMATE_CUDAGRAPHS=0` — the 0rand long-context recipe; **default (`STACK=nvfp4-dflash2`), deployed 2026-09-16, 95/100 hardmode (dev71/seed-42), KV pool 1,080,115 tok = 1.20x (`benchmarks.md` §14)** |
+| `nvfp4-dflash2-029` | `pilcothink/vllm_spark_glm53:0.29` | same NVFP4 + DFlash2 draft | same 900K recipe + the four new 0.29 flags (`GLM53_FUSED_DFLASH_TAPS`, `GLM53_CONTEXT_CUDA_GRAPH`, `GLM53_GROUPED_CONTEXT_STORE`, `GLM53_CONTEXT_GRAPH_CACHE_V2`) — **A/B test 2026-09-17: REJECTED, rolled back to 0.28 (`benchmarks.md` §15)** |
 
 Switching stacks is a config change, not a code change:
 
@@ -108,36 +109,39 @@ Every knob from every `stacks/*.env`, side by side (generated from the stack
 files — they remain the single source of truth). `—` = flag omitted / var
 unset (the entrypoint or engine default applies; see `exec-vllm.sh`).
 
-| knob | lab | lab-vision | v9-512k | v9-262k-fp8 | v8-262k | nvfp4-dflash2 |
-|---|---|---|---|---|---|---|
-| image | `glm53:lab` | `glm53:lab` | `glm53:v9` | `glm53:v9` | `glm53:v9` | `pilcothink/vllm_spark_glm53:0.28` |
-| gpu-mem-util | `0.90` | `0.90` | `0.90` | `0.85` | `0.85` | `0.88` |
-| kv-cache-dtype | `fp8_ds_mla` | `fp8_ds_mla` | `fp8` | `fp8` | — (bf16) | `fp8` |
-| kv-cache-memory-bytes | `10737418240` | `9448928000` | `9663676416` | — | — | `9663676416` |
-| max-model-len | `524288` | `524288` | `524288` | `262144` | `262144` | `900096` |
-| max-num-seqs | `16` | `16` | `6` | `6` | `6` | `4` |
-| block-size | `256` | `256` | `2304` | `2304` | `2304` | `256` |
-| max-num-batched-tokens | `1024` | `2048` | `4096` | — | — | `1024` |
-| moe-backend | — | — | `marlin` | `marlin` | `marlin` | `b12x` |
-| linear-backend | — | — | — | — | — | `b12x` |
-| mamba-cache-mode | — | — | — | — | — | `align` |
-| dtype | — | — | — | — | — | `bfloat16` |
-| max-cudagraph-capture-size | — | — | — | — | — | `16` |
-| speculative | MTP k=3 | MTP k=3 | MTP k=4 | MTP k=4 | MTP k=4 | DFlash2 k=5 (`/workspace/models/glm53-dflash2-orig`, TRITON_ATTN, probabilistic/standard) |
-| kernel-config | autotune/cutedsl-warmup off | same as lab | same as lab | — | — | — (recipe omits it) |
-| limit-mm-per-prompt | — | `{"image": 4, "video": {1, 32 frames, 512×512}}` | — | — | — | — |
-| extra flags (SWITCHES) | chunked-prefill, prefix-caching, disable-custom-all-reduce, enforce-eager, language-model-only | chunked-prefill, prefix-caching, disable-custom-all-reduce, enforce-eager, skip-mm-profiling | chunked-prefill, prefix-caching, disable-custom-all-reduce, enforce-eager, language-model-only | enforce-eager | enforce-eager | chunked-prefill, prefix-caching, async-scheduling, skip-mm-profiling, no-flashinfer-autotune |
-| `VLLM_MLA_NOPE_PAD_ROPE` | `1` | `1` | — | — | — | — |
-| `VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS` | — | — | — | — | — | `0` |
-| `VLLM_ALLOW_LONG_MAX_MODEL_LEN` | — | — | — | — | — | `1` |
-| `VLLM_GLM53_SPLIT_TARGET_BLOCK_SIZE` | — | — | — | — | — | `auto` |
-| `TORCH_USE_RTLD_GLOBAL` | `1` | `1` | — | — | — | `1` |
-| `TORCHINDUCTOR_COMPILE_THREADS` | — | — | — | — | — | `1` |
-| `VLLM_USE_AOT_COMPILE` | `0` | `0` | — | — | — | — |
-| `OMP_NUM_THREADS` | `4` | `4` | — | — | — | `4` |
-| `FLASHINFER_DISABLE_VERSION_CHECK` | — | — | `1` | `1` | `1` | — |
-| MASTER_PORT (rendezvous) | `29500` | `29500` | `29521` | `29521` | `29521` | `29503` |
-
+| knob | lab | lab-vision | v9-512k | v9-262k-fp8 | v8-262k | nvfp4-dflash2 | nvfp4-dflash2-029 |
+|---|---|---|---|---|---|---|---|
+| image | `glm53:lab` | `glm53:lab` | `glm53:v9` | `glm53:v9` | `glm53:v9` | `pilcothink/vllm_spark_glm53:0.28` | `pilcothink/vllm_spark_glm53:0.29` |
+| gpu-mem-util | `0.90` | `0.90` | `0.90` | `0.85` | `0.85` | `0.88` | `0.88` |
+| kv-cache-dtype | `fp8_ds_mla` | `fp8_ds_mla` | `fp8` | `fp8` | — (bf16) | `fp8` | `fp8` |
+| kv-cache-memory-bytes | `10737418240` | `9448928000` | `9663676416` | — | — | `9663676416` | `9663676416` |
+| max-model-len | `524288` | `524288` | `524288` | `262144` | `262144` | `900096` | `900096` |
+| max-num-seqs | `16` | `16` | `6` | `6` | `6` | `4` | `4` |
+| block-size | `256` | `256` | `2304` | `2304` | `2304` | `256` | `256` |
+| max-num-batched-tokens | `1024` | `2048` | `4096` | — | — | `1024` | `1024` |
+| moe-backend | — | — | `marlin` | `marlin` | `marlin` | `b12x` | `b12x` |
+| linear-backend | — | — | — | — | — | `b12x` | `b12x` |
+| mamba-cache-mode | — | — | — | — | — | `align` | `align` |
+| dtype | — | — | — | — | — | `bfloat16` | `bfloat16` |
+| max-cudagraph-capture-size | — | — | — | — | — | `16` | `16` |
+| speculative | MTP k=3 | MTP k=3 | MTP k=4 | MTP k=4 | MTP k=4 | DFlash2 k=5 (`/workspace/models/glm53-dflash2-orig`, TRITON_ATTN, probabilistic/standard) | DFlash2 k=5 (`/workspace/models/glm53-dflash2-orig`, TRITON_ATTN, probabilistic/standard) |
+| kernel-config | autotune/cutedsl-warmup off | same as lab | same as lab | — | — | — (recipe omits it) | — (recipe omits it) |
+| limit-mm-per-prompt | — | `{"image": 4, "video": {1, 32 frames, 512×512}}` | — | — | — | — | — |
+| extra flags (SWITCHES) | chunked-prefill, prefix-caching, disable-custom-all-reduce, enforce-eager, language-model-only | chunked-prefill, prefix-caching, disable-custom-all-reduce, enforce-eager, skip-mm-profiling | chunked-prefill, prefix-caching, disable-custom-all-reduce, enforce-eager, language-model-only | enforce-eager | enforce-eager | chunked-prefill, prefix-caching, async-scheduling, skip-mm-profiling, no-flashinfer-autotune | chunked-prefill, prefix-caching, async-scheduling, skip-mm-profiling, no-flashinfer-autotune |
+| `VLLM_MLA_NOPE_PAD_ROPE` | `1` | `1` | — | — | — | — | — |
+| `VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS` | — | — | — | — | — | `0` | `0` |
+| `VLLM_ALLOW_LONG_MAX_MODEL_LEN` | — | — | — | — | — | `1` | `1` |
+| `VLLM_GLM53_SPLIT_TARGET_BLOCK_SIZE` | — | — | — | — | — | `auto` | `auto` |
+| `GLM53_CONTEXT_CUDA_GRAPH` | — | — | — | — | — | — | `1` (new in 0.29) |
+| `GLM53_GROUPED_CONTEXT_STORE` | — | — | — | — | — | — | `1` (new in 0.29) |
+| `GLM53_FUSED_DFLASH_TAPS` | — | — | — | — | — | — | `1` (new in 0.29) |
+| `GLM53_CONTEXT_GRAPH_CACHE_V2` | — | — | — | — | — | — | `0` (new in 0.29) |
+| `TORCH_USE_RTLD_GLOBAL` | `1` | `1` | — | — | — | `1` | `1` |
+| `TORCHINDUCTOR_COMPILE_THREADS` | — | — | — | — | — | `1` | `1` |
+| `VLLM_USE_AOT_COMPILE` | `0` | `0` | — | — | — | — | — |
+| `OMP_NUM_THREADS` | `4` | `4` | — | — | — | `4` | `4` |
+| `FLASHINFER_DISABLE_VERSION_CHECK` | — | — | `1` | `1` | `1` | — | — |
+| MASTER_PORT (rendezvous) | `29500` | `29500` | `29521` | `29521` | `29521` | `29503` | `29503` |
 Common to every stack regardless of table (set in `docker-compose.yml`, not
 the stack files): `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`,
 `VLLM_ENGINE_READY_TIMEOUT_S=3600`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`,
@@ -149,7 +153,7 @@ the stack files): `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`,
 - `docker-compose.yml` — one compose file for both ranks, all stacks
 - `exec-vllm.sh` — one container entrypoint; builds the `vllm serve` argv
   entirely from environment; **contains no stack policy**
-- `stacks/{lab,lab-vision,v9-512k,v9-262k-fp8,v8-262k,nvfp4-dflash2}.env` — the stacks
+- `stacks/{lab,lab-vision,v9-512k,v9-262k-fp8,v8-262k,nvfp4-dflash2,nvfp4-dflash2-029}.env` — the stacks (029 = rejected 0.29-image A/B test, §15)
 - `cluster.sh` — orchestrator: `cluster.sh [STACK] <preflight|mirror|up|down|status|logs|takeover>`
 - `watchdog.sh` — probe `:SERVING_PORT`; restart via `cluster.sh takeover` (cron on the orchestrator)
 - `build-image.sh` — head: build the `glm53:v9` patch chain, ship to worker
@@ -225,6 +229,20 @@ configured stack if the endpoint dies (it skips a live boot via container age).
 
 Newest first. Full history: `git log --oneline` (the repo is the source of
 truth; this list tracks meaningful milestones).
+
+### 2026-09-17
+- **pilcothink 0.29 A/B test — REJECTED, rolled back to 0.28** (`benchmarks.md` §15):
+  upstream pushed `pilcothink/vllm_spark_glm53:0.29` (vLLM 0.29.1rc1) with four
+  new GLM-5.3 runtime flags (fused DFlash2 taps + context-cudagraph path).
+  New test stack `stacks/nvfp4-dflash2-029.env` (= 0.28 stack + image + the
+  four flags, diff-verified; compose passthrough + `cluster.sh` allow-list
+  extended; 0.29 image shipped head→worker over the fabric, 0.28 kept as
+  rollback). Same-day serial A/B: boot clean (KV pool 1,080,115 tok, identical),
+  throughput **flat/down** (28.2/31.5/31.3 vs 30.3/31.9/34.4 t/s c1), quality
+  **90.0±0.0 vs 95/100** hardmode dev71 seed-42 (2 trials vs baseline 1;
+  per-scenario 13 down / 2 up, one-sided — TC-39/TC-52/TC-88 consistent).
+  `cluster.sh nvfp4-dflash2 takeover` restored 0.28; 0.29 image retained on
+  both nodes for a future re-test.
 
 ### 2026-09-16
 - **`nvfp4-dflash2` stack — the 0rand long-context recipe in-repo, deployed as a

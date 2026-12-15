@@ -30,11 +30,11 @@ SERVING_PORT="${SERVING_PORT:-8000}"
 # nvfp4-dflash2 (the actually-running production profile; see the running
 # glm53-head/worker containers)
 STACK="${STACK:-nvfp4-dflash2}"
-if [[ "${1:-}" =~ ^(lab|lab-vision|v9-512k|v9-262k-fp8|v8-262k|nvfp4-dflash2)$ ]]; then
+if [[ "${1:-}" =~ ^(lab|lab-vision|v9-512k|v9-262k-fp8|v8-262k|nvfp4-dflash2|nvfp4-dflash2-029)$ ]]; then
   STACK="$1"; shift
 fi
 STACK_FILE="stacks/${STACK}.env"
-[[ -f "$STACK_FILE" ]] || { echo "FATAL: unknown/missing stack '$STACK' (want one of: lab lab-vision v9-512k v9-262k-fp8 v8-262k nvfp4-dflash2; file $STACK_FILE)" >&2; exit 1; }
+[[ -f "$STACK_FILE" ]] || { echo "FATAL: unknown/missing stack '$STACK' (want one of: lab lab-vision v9-512k v9-262k-fp8 v8-262k nvfp4-dflash2 nvfp4-dflash2-029; file $STACK_FILE)" >&2; exit 1; }
 
 # Layering: site .env (already sourced) <- stack file (sourced later, wins:
 # pins its knobs + maps its image/weights/ports). The stack file may
@@ -165,6 +165,6 @@ case "${1:-}" in
   logs)      logs ;;
   takeover)  takeover ;;
   *) echo "usage: cluster.sh [STACK] <preflight|mirror|up|down|status|logs|takeover>" >&2
-     echo "  STACK: lab | lab-vision | v9-512k | v9-262k-fp8 | v8-262k | nvfp4-dflash2 (default: \$STACK from .env = nvfp4-dflash2)" >&2
+     echo "  STACK: lab | lab-vision | v9-512k | v9-262k-fp8 | v8-262k | nvfp4-dflash2 | nvfp4-dflash2-029 (default: \$STACK from .env = nvfp4-dflash2)" >&2
      exit 1 ;;
 esac
