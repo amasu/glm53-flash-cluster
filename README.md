@@ -1,8 +1,15 @@
-# GLM-5.3-Flash on 2× DGX Spark — vLLM TP=2
+# GLM-5.3-Flash on 2× DGX Spark
 
 Two-node DGX Spark cluster (head = rank 0, worker = rank 1) serving
-`GLM-5.3-Flash-NVFP4` (320B total / 18B active) as `glm-5.3-flash` over
-vLLM TP=2 on the QSFP/RoCE fabric.
+`glm-5.3-flash` over the QSFP/RoCE fabric. **Production stack (since
+2026-12-15): the 0rand TensorFold recipe** — `neko-legends/GLM-5.3-Flash-
+Uncensored-EXL3` on the TensorFold runtime (TP=2, 1M-token context, latent
+FP8 KV, 4 request slots), driven by 0rand's `serve.sh` rather than this
+repo's compose. See the **TensorFold recipe** section below,
+`recipes/tensorfold-0rand.env`, and benchmarks.md §17. This repo's vLLM TP=2
+compose stacks (`nvfp4-dflash2` and the others in the table) are retained as
+the rollback path; their weights were removed in the 2026-12-15 disk cleanup
+and the stack files kept per policy.
 
 ## One source of code, many stacks
 
@@ -19,13 +26,14 @@ watchdog.sh             auto-restart whichever stack is configured in .env
 stacks/*.env            the ONLY thing that differs between stacks
 ```
 
-The standing config is the **nvfp4-dflash2 stack** (the 0rand long-context
-recipe, `STACK=nvfp4-dflash2`): `nvidia/GLM-5.3-Flash-NVFP4` (uniform NVFP4)
-+ `incoai/GLM-5.3-Flash-DFlash2` draft on `pilcothink/vllm_spark_glm53:0.28`
-— **900K** context, `fp8` KV 9 GiB pin, DFlash2 k=5, b12x backends,
-cudagraphs ≤16 + async, `ESTIMATE_CUDAGRAPHS=0`. 2026-09-16: KV pool
-1,080,115 tok (1.20× at full ctx), **95/100** hardmode dev71/seed-42,
-~30 t/s c1 decode — benchmarks.md §14.
+The **nvfp4-dflash2 stack** (`STACK=nvfp4-dflash2`) was the standing config
+from 2026-09-16 until the TensorFold recipe took over production on
+2026-12-15: `nvidia/GLM-5.3-Flash-NVFP4` + `incoai/GLM-5.3-Flash-DFlash2`
+draft on `pilcothink/vllm_spark_glm53:0.28` — 900K context, `fp8` KV 9 GiB
+pin, DFlash2 k=5, **95/100** hardmode dev71/seed-42 (benchmarks.md §14). Its
+weights were removed in the 2026-12-15 disk cleanup; the stack file is
+retained for rollback. Port 8000 is now owned by the TensorFold stack, so
+`cluster.sh preflight` refuses to start it while that runs.
 
 The **lab-vision** stack (`glm53:lab`, lab-quant, 512K, MTP k=3, vision ON,
 `fp8_ds_mla` KV 9 GiB pin, `2048/16`, `--enforce-eager`) remains a
@@ -44,6 +52,10 @@ same-harness A/B: 92.5/100 — benchmarks.md §9.
 | **`nvfp4-dflash2`** | `pilcothink/vllm_spark_glm53:0.28` | NVIDIA NVFP4 (`WEIGHTS_DIR_NVFP4`) + DFlash2 draft | **900K**, `fp8` KV 9 GiB pin, DFlash2 k=5 (no MTP in the checkpoint), `1024/4`, b12x backends, graphs ≤16 + async, `ESTIMATE_CUDAGRAPHS=0` — the 0rand long-context recipe; **default (`STACK=nvfp4-dflash2`), deployed 2026-09-16, 95/100 hardmode (dev71/seed-42), KV pool 1,080,115 tok = 1.20x (`benchmarks.md` §14)** |
 | `nvfp4-dflash2-029` | `pilcothink/vllm_spark_glm53:0.29` | same NVFP4 + DFlash2 draft | same 900K recipe + the four new 0.29 flags (`GLM53_FUSED_DFLASH_TAPS`, `GLM53_CONTEXT_CUDA_GRAPH`, `GLM53_GROUPED_CONTEXT_STORE`, `GLM53_CONTEXT_GRAPH_CACHE_V2`) — **A/B test 2026-09-17: REJECTED, rolled back to 0.28 (`benchmarks.md` §15)** |
 
+> The **production stack (2026-12-15)** is the 0rand TensorFold recipe, which
+> is **not** a `cluster.sh` stack in this table — see the **TensorFold
+> recipe** section below.
+
 Switching stacks is a config change, not a code change:
 
 ```bash
@@ -51,8 +63,57 @@ cluster.sh <stack> takeover   # stop any running stack, then bring up <stack>
 ```
 
 **Single-stack policy:** only one profile runs at a time. `down`/`takeover`
-remove any `glm53-*` rank containers regardless of which stack launched
-them.
+remove the vLLM-stack rank containers by explicit name (`glm53-head/worker`,
+`glm53-lab-*`, `glm53-vision-*`, `vllm_glm53_*`) — they do **not** touch the
+TensorFold recipe's `glm53-tf-r0`/`glm53-tf-r1` (that stack is stopped with
+0rand's `serve.sh stop`). The TensorFold stack owns port 8000 on the head, so
+`cluster.sh preflight` for any compose stack refuses (`port 8000 BUSY`) while
+it runs.
+
+## TensorFold recipe (production stack, 2026-12-15)
+
+The production stack is the **0rand TensorFold recipe**. It runs under 0rand's
+`scripts/serve.sh` — not this repo's `docker-compose.yml` / `exec-vllm.sh` /
+`cluster.sh`. Its canonical serving config is mirrored in the repo at
+`recipes/tensorfold-0rand.env` (a faithful, host-agnostic mirror of the 0rand
+checkout's `config/prod.env`; re-sync when 0rand updates upstream).
+
+| aspect | value |
+|---|---|
+| weights | `neko-legends/GLM-5.3-Flash-Uncensored-EXL3` @ `07135ec0…` — 92 shards (`model-00001…00092.safetensors`), 175,716,320,296 B dereferenced, HF hub-cache layout |
+| drafter | `incoai/GLM-5.3-Flash-DFlash2` @ `7d74cdd8…` — 2,342,175,855 B (~2.2 GiB), **CC BY-NC-ND 4.0 (non-commercial)** |
+| image | `glm53-tensorfold:dev-0rand`, id `37157ababe3c…` (24.5 GB, both nodes); built by the 0rand repo (`scripts/serve.sh build`), not `build-image.sh` |
+| runtime | TensorFold, TP=2 (rank 0 head + rank 1 worker), RoCE all-gather |
+| context | 1,048,576 tokens/request; latent FP8 KV; shared 1,048,576-token pool (pages of 256) |
+| batching | `GLM53_TF_BATCH=4` request slots; `GLM53_TF_BATCH_RESERVE_GB=11` |
+| endpoint | `127.0.0.1:8000` (loopback only; `/health`, `/v1/chat/completions`) |
+| served name | `glm-5.3-flash` |
+| baseline cell | **93/100 ★★★★★** hardmode, TEB `3.3.1.dev1+g6d2790b67`, 109 scenarios, seed 42, 878.5 s, 97 pass / 8 partial / 4 fail, 202/218 pts, 0 request errors — benchmarks.md §17 |
+
+**Lifecycle** (on the head node, after `cluster.sh mirror` ships this repo):
+
+```bash
+set -a; . $REMOTE_DIR/.env; set +a
+export WORKER_NCCL_IB_HCA=…        # worker's RoCE HCA names (differ from head's here)
+cd ~/glm53-tensorfold-spark        # 0rand checkout, main-0rand @ 372350a
+CONFIG=$REMOTE_DIR/recipes/tensorfold-0rand.env scripts/serve.sh start
+```
+
+First start ~511 s (prepares 82.2 GB/rank from the checkpoint into
+`~/.cache/glm53-tf/prepared` + compiles kernels); later starts 26–32 s.
+`serve.sh` also exposes `preflight | stop | status | logs | canary`.
+
+**Weights/drafter staging**: `./fetch-weights.sh tensorfold-0rand` (hub-cache
+layout, both nodes, verified). The runtime image is built by the 0rand repo,
+not shipped by this script.
+
+**1-request-slot trap** (hit 2026-12-15): if `serve.sh start` reports
+`rank 0 started with 1 request slot(s), GLM53_TF_BATCH=4`, the page cache
+starved the engine's load-time fit-check (only 1 sequence fit with
+`GLM53_TF_BATCH_RESERVE_GB=11` kept free). Fix: `serve.sh stop`, then on
+**both** nodes `sync; echo 3 | sudo -n /usr/bin/tee /proc/sys/vm/drop_caches`
+(serve.sh's own `sudo -n sh -c …` form is not in sudoers; the tee form is),
+then `serve.sh start` with MemFree ≥ 115 GiB → 4 slots.
 
 ## Host-agnostic
 
@@ -158,7 +219,8 @@ the stack files): `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`,
 - `watchdog.sh` — probe `:SERVING_PORT`; restart via `cluster.sh takeover` (cron on the orchestrator)
 - `build-image.sh` — head: build the `glm53:v9` patch chain, ship to worker
 - `docker/lab-build.sh` — build `glm53:lab` from the vendored `docker/labbuild/` context, ship to worker
-- `fetch-weights.sh` — head: download LibertAIDAI weights + rsync to worker + verify; `fetch-weights.sh nvidia-nvfp4` also stages the NVIDIA NVFP4 weights + DFlash2 draft + ships the pilcothink image (nvfp4-dflash2 stack)
+- `fetch-weights.sh` — head: download weights + rsync to worker + verify. Modes: `libertai` (default), `nvidia-nvfp4` (NVIDIA NVFP4 + DFlash2 draft + pilcothink image), `tensorfold-0rand` (0rand TensorFold recipe weights + drafter into the HF hub cache, both nodes; production stack)
+- `recipes/tensorfold-0rand.env` — canonical config for the 0rand TensorFold recipe (production stack, 2026-12-15); a host-agnostic mirror of the 0rand checkout's `config/prod.env`, consumed as `CONFIG=` by 0rand's `serve.sh` (NOT a `cluster.sh` stack)
 - `docker/labbuild/` — vendored build context for `glm53:lab` (digest-pinned base + patches + provenance)
 - `diagnostics/` — host-level forensics not tied to any one stack (driver/kernel OTA
   discrepancies, freeze reports, forum-post drafts awaiting field data)
@@ -225,10 +287,37 @@ Switching stacks (single-stack policy — stops the old one first):
 Optionally run `watchdog.sh` from cron (`*/5 * * * *`) to auto-restart the
 configured stack if the endpoint dies (it skips a live boot via container age).
 
+> **Production stack?** The 0rand TensorFold recipe (2026-12-15) does not use
+> this compose Quick Start, `cluster.sh`, or `watchdog.sh` — it runs under
+> 0rand's `serve.sh` (its own systemd watchdog: `glm53-tf-watchdog.timer`).
+> See the **TensorFold recipe** section and `recipes/tensorfold-0rand.env`.
+> The steps below launch the repo's vLLM compose stacks (rollback /
+> experimental). While the TensorFold stack runs, `cluster.sh preflight`
+> refuses (`port 8000 BUSY`) and `cluster.sh down` leaves `glm53-tf-r0/r1`
+> untouched.
+
 ## Changelog
 
 Newest first. Full history: `git log --oneline` (the repo is the source of
 truth; this list tracks meaningful milestones).
+
+### 2026-12-15
+- **0rand TensorFold recipe deployed as the production stack** (benchmarks.md
+  §17): `neko-legends/GLM-5.3-Flash-Uncensored-EXL3` @ `07135ec0…` (92
+  shards, 175.7 GB) + `incoai/GLM-5.3-Flash-DFlash2` drafter @ `7d74cdd8…`
+  (CC BY-NC-ND 4.0, non-commercial) on `glm53-tensorfold:dev-0rand` (id
+  `37157ababe3c…`), TensorFold runtime TP=2, 1M-token context, latent FP8 KV,
+  4 request slots, RoCE all-gather, `127.0.0.1:8000`. Runs under 0rand's
+  `serve.sh`, not this repo's compose. Canonical config mirrored at
+  `recipes/tensorfold-0rand.env`; `fetch-weights.sh tensorfold-0rand` stages
+  the weights. Baseline cell: **93/100 ★★★★★** hardmode, TEB
+  `3.3.1.dev1+g6d2790b67`, 109 scenarios, seed 42, 878.5 s, 97/8/4
+  (pass/partial/fail), 202/218 pts, 0 request errors. Replaces the
+  `nvfp4-dflash2` stack as production; that stack's weights were removed in
+  the 2026-12-15 disk cleanup, its stack file retained for rollback (port
+  8000 now owned by TensorFold). Also back-filled: `GPU_MEMORY_UTILIZATION`
+  0.88 → 0.85 on `nvfp4-dflash2` (2026-11-24 earlyoom mitigation, from the
+  node) and the uncommitted pilcothink 0.29 A/B record (2026-09-17, REJECTED).
 
 ### 2026-09-17
 - **pilcothink 0.29 A/B test — REJECTED, rolled back to 0.28** (`benchmarks.md` §15):
